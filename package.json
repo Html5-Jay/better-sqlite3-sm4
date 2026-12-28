@@ -1,0 +1,90 @@
+{
+  "name": "better-sqlite3-sm4",
+  "version": "0.1.0",
+  "description": "SQLite page encryption with SM4-GCM and HKDF-SM3 for Node.js and Electron, built on SQLite3 Multiple Ciphers and GmSSL.",
+  "keywords": [
+    "sqlite",
+    "sqlite3",
+    "sm4",
+    "sm3",
+    "gmssl",
+    "sqlite3mc",
+    "electron",
+    "国密",
+    "better-sqlite3",
+    "guomi",
+    "sm4-gcm",
+    "database-encryption",
+    "nodejs"
+  ],
+  "license": "MIT",
+  "main": "index.js",
+  "type": "commonjs",
+  "engines": {
+    "node": "22.x"
+  },
+  "scripts": {
+    "fetch": "node scripts/fetch.js",
+    "compile:node": "node scripts/compile.js node",
+    "compile:electron": "node scripts/compile.js electron",
+    "test": "node --test test/driver.test.js test/distribution.test.js",
+    "example": "node examples/roundtrip.js",
+    "test:package": "node scripts/test-package.js",
+    "prepack": "node scripts/check-builds.js",
+    "prepublishOnly": "node scripts/check-builds.js --release",
+    "check:release": "node scripts/check-builds.js --release",
+    "test:release": "node scripts/smoke-release.js"
+  },
+  "devDependencies": {
+    "better-sqlite3-multiple-ciphers": "12.11.1",
+    "sm-crypto-v2": "2.0.0",
+    "electron": "38.5.0"
+  },
+  "overrides": {
+    "sm-crypto-v2": {
+      "@noble/ciphers": "1.3.0",
+      "@noble/curves": "1.9.7",
+      "@noble/hashes": "1.8.0"
+    }
+  },
+  "author": {
+    "name": "Html5-Jay",
+    "url": "https://github.com/Html5-Jay"
+  },
+  "homepage": "https://github.com/Html5-Jay/better-sqlite3-sm4#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Html5-Jay/better-sqlite3-sm4.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Html5-Jay/better-sqlite3-sm4/issues"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "lib/*.js",
+    "native/*.c",
+    "native/*.h",
+    "native/binding.gyp",
+    "scripts/compile.js",
+    "scripts/fetch.js",
+    "scripts/inputs.js",
+    "scripts/patch-wrapper.js",
+    "scripts/verify-build.js",
+    "build/*/*/better_sqlite3.node",
+    "build/*/*/manifest.json",
+    "examples/roundtrip.js",
+    "docs/build.md",
+    "docs/format.md",
+    "licenses/*.txt",
+    "SECURITY.md",
+    "THIRD_PARTY_NOTICES.md"
+  ]
+}

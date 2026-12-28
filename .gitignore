@@ -1,0 +1,53 @@
+# Dependencies, native builds and release archives
+node_modules/
+/build/
+/dist/
+/.cache/
+.pnpm-store/
+*.node
+*.dylib
+*.dll
+*.so
+*.lib
+*.tgz
+*.tgz.sha512
+*.tar.gz
+*.zip
+
+# Local credentials, signing keys and registry configuration
+.npmrc
+.env
+.env.*
+.envrc
+.secrets/
+.local-secrets/
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.keychain-db
+
+# Databases, WAL, SHM and rollback journals
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.db
+*.db-*
+*.db3
+*.db3-*
+
+# Local maintainer notes
+/docs-local/
+
+# Local diagnostics and editor state
+*.log
+*.dmp
+*.bak
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+coverage/
