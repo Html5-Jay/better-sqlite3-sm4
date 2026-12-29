@@ -5,96 +5,314 @@ const { test } = require('node:test')
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
+const { createHash } = require('node:crypto')
 const {
-  checkRuntime,
   buildInfo,
   artifactDir,
-  targets,
+  verifyArtifact,
+  root,
+  formatVersion,
 } = require('../lib/artifact')
+const { checkRuntime, targets, targetFor } = require('../lib/targets')
 const { checkBuilds, releaseHosts } = require('../scripts/check-builds')
 const { checkFiles } = require('../scripts/test-package')
+const { requiredInputs, verify, verifiedWrapper } = require('../scripts/inputs')
+const { runtimeInput, versionsFor } = require('../scripts/ci-electron')
+const matrix = require('../scripts/ci-matrix')
+const pkg = require('../package.json')
 
-test('selects supported Node and Electron ABIs separately', () => {
-  checkRuntime('node', { node: '22.22.1', modules: '127' })
-  checkRuntime('electron', {
-    node: '22.20.0',
-    electron: '38.5.0',
-    modules: '139',
-  })
-  for (const versions of [
-    { node: '20.1.0', modules: '115' },
-    { node: '22.22.1', modules: '139' },
-    { node: '22.22.1', electron: '38.5.0', modules: '139' },
-  ]) {
-    assert.throws(() => checkRuntime('node', versions), /Expected Node/)
-  }
-  assert.throws(
-    () =>
-      checkRuntime('electron', {
-        node: '22.20.0',
-        electron: '38.4.0',
-        modules: '139',
-      }),
-    /Expected Node/,
-  )
-  assert.throws(
-    () =>
-      checkRuntime('electron', {
-        node: '22.20.0',
-        electron: '38.5.0',
-        modules: '127',
-      }),
-    /Expected Node/,
-  )
-})
+const expected = {
+  node: { 22: '127', 24: '137', 26: '147' },
+  electron: {
+    38: '139',
+    39: '140',
+    40: '143',
+    41: '145',
+    42: '146',
+    43: '148',
+    44: '149',
+    45: '150',
+  },
+}
 
-test('incomplete platform sets, mixed manifests and altered native files cannot ship', (t) => {
-  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'sm4-release-'))
-  t.after(() => fs.rmSync(temp, { recursive: true, force: true }))
-  assert.throws(() => checkBuilds(true, temp), /Missing builds/)
-  const host = process.platform + '-' + process.arch
-  const dir = path.join(temp, host, targets.node.dir)
-  fs.cpSync(artifactDir('node'), dir, { recursive: true })
-  assert.equal(checkBuilds(false, temp).length, 2)
-  assert.throws(
-    () => checkBuilds(true, temp),
-    /Missing builds|Unexpected native platform/,
-  )
-  const manifest = path.join(dir, 'manifest.json')
-  const info = JSON.parse(fs.readFileSync(manifest, 'utf8'))
-  for (const name of Object.keys(buildInfo('node'))) {
-    fs.writeFileSync(manifest, JSON.stringify({ ...info, [name]: 'mismatch' }))
-    assert.throws(() => checkBuilds(false, temp), /mismatch/)
-  }
-  fs.writeFileSync(manifest, JSON.stringify(info))
-  fs.appendFileSync(path.join(dir, 'better_sqlite3.node'), 'broken')
-  assert.throws(() => checkBuilds(false, temp), /mismatch/)
-})
+function tempDir(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sm4-abi-test-'))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  return dir
+}
 
-test('a complete matrix requires two verified modules for each release host', (t) => {
-  // These are only metadata fixtures. Never load or package these dummy files.
-  const { createHash } = require('node:crypto')
-  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'sm4-matrix-'))
-  t.after(() => fs.rmSync(temp, { recursive: true, force: true }))
-  for (const host of releaseHosts) {
-    const [platform, arch] = host.split('-')
-    for (const runtime of Object.keys(targets)) {
-      const dir = path.join(temp, host, targets[runtime].dir)
-      fs.mkdirSync(dir, { recursive: true })
-      const data = Buffer.from(host + runtime)
-      fs.writeFileSync(path.join(dir, 'better_sqlite3.node'), data)
-      fs.writeFileSync(
-        path.join(dir, 'manifest.json'),
-        JSON.stringify({
-          ...buildInfo(runtime, platform, arch),
-          binarySha256: createHash('sha256').update(data).digest('hex'),
-        }),
-      )
+test('selects only the supported stable runtime / major / ABI combinations', () => {
+  for (const [runtime, abis] of Object.entries(expected)) {
+    for (const [major, modules] of Object.entries(abis)) {
+      const target = targetFor(runtime, major)
+      for (const suffix of ['.0.0', '.5.0', '.11.23']) {
+        const node = runtime === 'node' ? major + suffix : '24.22.0'
+        const versions = { node, modules }
+        if (runtime === 'electron') versions.electron = major + suffix
+        assert.equal(checkRuntime(runtime, versions), target)
+        assert.equal(target.dir, runtime + '-abi-' + modules)
+        assert.equal(
+          artifactDir(target, 'linux', 'x64'),
+          path.join(root, 'build', 'linux-x64', target.dir),
+        )
+        assert.equal(buildInfo(target).runtimeVersion, major)
+        assert.throws(
+          () => checkRuntime(runtime, { ...versions, modules: '999' }),
+          /Unsupported runtime/,
+        )
+      }
     }
   }
-  const files = checkBuilds(true, temp)
-  assert.equal(files.length, 12)
-  assert.throws(() => checkFiles([{ path: '.env' }], files), /Unexpected npm/)
-  fs.mkdirSync(path.join(temp, 'other-x64'))
-  assert.throws(() => checkBuilds(true, temp), /Unexpected native platform/)
+  assert.equal(
+    checkRuntime('electron', {
+      node: '22.18.0',
+      electron: '38.0.0',
+      modules: '139',
+    }),
+    checkRuntime('electron', {
+      node: '22.22.0',
+      electron: '38.8.6',
+      modules: '139',
+    }),
+  )
+})
+
+test('does not fall back to another major, embedded Node, or prerelease', () => {
+  for (const [runtime, versions] of [
+    ['node', { node: '20.20.0', modules: '115' }],
+    ['node', { node: '23.0.0', modules: '131' }],
+    ['node', { node: '25.0.0', modules: '141' }],
+    ['node', { node: '27.0.0', modules: '147' }],
+    ['node', { node: '22.1.0', modules: '137' }],
+    ['node', { node: '22.1.0', electron: '38.0.0', modules: '127' }],
+    ['node', { node: '24.0.0-rc.1', modules: '137' }],
+    ['node', { node: '22', modules: '127' }],
+    ['electron', { node: '22.0.0', modules: '139' }],
+    ['electron', { electron: '37.10.3', modules: '136' }],
+    ['electron', { electron: '38.5.0', modules: '127' }],
+    ['electron', { electron: '38.5.0', modules: '140' }],
+    ['electron', { electron: '38.0.0-beta.1', modules: '139' }],
+    ['electron', { electron: '46.0.0', modules: '150' }],
+  ]) {
+    assert.throws(
+      () => checkRuntime(runtime, versions),
+      /Unsupported runtime.*ABI/,
+    )
+  }
+  assert.throws(() => targetFor('electron', '..'), /Unsupported build target/)
+})
+
+test('release slots, CI, npm engines and lockfile agree', () => {
+  assert.equal(formatVersion, 1)
+  assert.equal(
+    pkg.engines.node,
+    Object.keys(expected.node)
+      .map((v) => v + '.x')
+      .join(' || '),
+  )
+  const lock = require('../package-lock.json')
+  assert.equal(lock.version, pkg.version)
+  assert.equal(lock.packages[''].version, pkg.version)
+  assert.deepEqual(lock.packages[''].engines, pkg.engines)
+  assert.deepEqual(lock.packages[''].devDependencies, pkg.devDependencies)
+  assert.equal(targets.length, 11)
+  assert.equal(new Set(targets.map((t) => t.dir)).size, 11)
+  assert.equal(matrix.length, 11)
+  for (const { runtime, major, dir, node } of matrix) {
+    assert.equal(dir, targetFor(runtime, major).dir)
+    assert.ok(expected.node[node])
+    if (runtime === 'node') assert.equal(major, node)
+  }
+  assert.deepEqual(
+    matrix.map((t) => t.dir),
+    targets.map((t) => t.dir),
+  )
+})
+
+test('versioned inputs are pinned and distinguish every Electron cache entry', () => {
+  const filenames = new Set()
+  const versions = []
+  for (const target of targets) {
+    const inputs = requiredInputs(target, 'win32', 'x64')
+    if (target.runtime === 'node') {
+      assert.deepEqual(Object.keys(inputs), ['gmssl'])
+      continue
+    }
+    assert.equal(
+      inputs.nodeLib.url,
+      'https://artifacts.electronjs.org/headers/dist/v' +
+        target.headersVersion +
+        '/x64/node.lib',
+    )
+    assert.equal(
+      inputs.headers.file,
+      'node-v' + target.headersVersion + '-headers.tar.gz',
+    )
+    assert.ok(!requiredInputs(target, 'darwin', 'arm64').nodeLib)
+    assert.ok(!requiredInputs(target, 'linux', 'x64').nodeLib)
+    assert.throws(() => requiredInputs(target, 'win32', 'arm64'), /Windows x64/)
+    for (const input of [inputs.nodeLib, inputs.headers]) {
+      assert.match(input.sha256, /^[a-f0-9]{64}$/)
+      assert.ok(!filenames.has(input.file))
+      filenames.add(input.file)
+    }
+    const probes = versionsFor(target.major)
+    assert.ok(probes.includes(target.headersVersion))
+    for (const version of probes) {
+      assert.equal(
+        checkRuntime('electron', { electron: version, modules: target.abi }),
+        target,
+      )
+      versions.push(version)
+      for (const host of releaseHosts) {
+        const input = runtimeInput(version, host)
+        assert.match(input.sha256, /^[a-f0-9]{64}$/)
+        assert.equal(input.file, 'electron-v' + version + '-' + host + '.zip')
+      }
+    }
+  }
+  assert.ok(versions.includes('38.5.0'))
+  assert.deepEqual(
+    versions.sort(),
+    Object.keys(require('../scripts/electron-runtimes.json')).sort(),
+  )
+  assert.deepEqual(
+    Object.keys(require('../scripts/electron-headers.json')).sort(),
+    targets
+      .filter((t) => t.runtime === 'electron')
+      .map((t) => t.headersVersion)
+      .sort(),
+  )
+  assert.throws(() => runtimeInput('38.999.0', 'linux-x64'), /Unpinned/)
+})
+
+test('invalid download hashes fail before extraction', (t) => {
+  const file = path.join(tempDir(t), 'node.lib')
+  fs.writeFileSync(file, 'changed')
+  assert.throws(
+    () =>
+      verify(
+        requiredInputs(targetFor('electron', '38'), 'win32', 'x64').nodeLib,
+        file,
+      ),
+    /SHA-256 mismatch/,
+  )
+})
+
+test('upstream policy and V8 patch sites match the locked source', (t) => {
+  const dir = tempDir(t)
+  const source = verifiedWrapper()
+  fs.cpSync(path.join(source, 'src'), path.join(dir, 'src'), {
+    recursive: true,
+  })
+  fs.mkdirSync(path.join(dir, 'deps'))
+  fs.copyFileSync(
+    path.join(source, 'deps/defines.gypi'),
+    path.join(dir, 'deps/defines.gypi'),
+  )
+  require('../scripts/patch-wrapper')(dir)
+  const macros = fs.readFileSync(path.join(dir, 'src/util/macros.cpp'), 'utf8')
+  assert.match(
+    macros,
+    /V8_MAJOR_VERSION >= 15\n#define GET_PROTOTYPE\(obj\) \(\(obj\)->GetPrototype\(\)\)/,
+  )
+  assert.match(
+    macros,
+    /V8_MAJOR_VERSION >= 15\n#define PROPERTY_HOLDER\(info\) \(info\).Holder\(\)/,
+  )
+  assert.match(
+    fs.readFileSync(path.join(dir, 'src/objects/database.cpp'), 'utf8'),
+    /sm4_sqlite_unlock/,
+  )
+})
+
+// Metadata fixtures only. Never load the synthetic files or include them in a package.
+function fixture(base, host, target) {
+  const [platform, arch] = host.split('-')
+  const dir = path.join(base, host, target.dir)
+  fs.mkdirSync(dir, { recursive: true })
+  const bytes = Buffer.from('fixture ' + host + '/' + target.dir)
+  const info = {
+    ...buildInfo(target, platform, arch),
+    binarySha256: createHash('sha256').update(bytes).digest('hex'),
+  }
+  const manifest = path.join(dir, 'manifest.json')
+  const addon = path.join(dir, 'better_sqlite3.node')
+  fs.writeFileSync(addon, bytes)
+  fs.writeFileSync(manifest, JSON.stringify(info))
+  return { dir, addon, manifest, info }
+}
+
+test('each manifest binds package, source, host, runtime, ABI and binary', (t) => {
+  const base = tempDir(t)
+  const target = targetFor('electron', '38')
+  const { dir, addon, manifest, info } = fixture(base, 'win32-x64', target)
+  const expectedInfo = buildInfo(target, 'win32', 'x64')
+  assert.equal(verifyArtifact(dir, expectedInfo), addon)
+  for (const field of Object.keys(info)) {
+    fs.writeFileSync(manifest, JSON.stringify({ ...info, [field]: 'mismatch' }))
+    assert.throws(() => verifyArtifact(dir, expectedInfo), /mismatch/)
+  }
+  fs.writeFileSync(manifest, JSON.stringify(info))
+  assert.throws(
+    () =>
+      verifyArtifact(
+        dir,
+        buildInfo(targetFor('electron', '39'), 'win32', 'x64'),
+      ),
+    /mismatch/,
+  )
+  fs.appendFileSync(addon, 'corrupted')
+  assert.throws(() => verifyArtifact(dir, expectedInfo), /mismatch/)
+  fs.unlinkSync(addon)
+  assert.throws(
+    () => verifyArtifact(dir, expectedInfo),
+    /Missing native module/,
+  )
+})
+
+test('local validation requires the active Node ABI, not just any Node build', (t) => {
+  const base = tempDir(t)
+  const here = process.platform + '-' + process.arch
+  const active = checkRuntime('node')
+  fixture(
+    base,
+    here,
+    targets.find((target) => target.runtime === 'node' && target !== active),
+  )
+  assert.throws(() => checkBuilds(false, base), /Missing builds/)
+  fixture(base, here, active)
+  assert.equal(checkBuilds(false, base).length, 4)
+  assert.throws(() => checkBuilds(true, base), /Missing builds/)
+})
+
+test('the distribution needs exactly 33 targets, with no old or unexpected files', (t) => {
+  const base = tempDir(t)
+  for (const host of releaseHosts)
+    for (const target of targets) fixture(base, host, target)
+  const files = checkBuilds(true, base)
+  assert.equal(files.length, 66)
+  assert.throws(
+    () => checkFiles([{ path: 'docs-local/release.md' }], files),
+    /Unexpected npm/,
+  )
+  const unexpected = path.join(base, 'other-x64')
+  fs.mkdirSync(unexpected)
+  assert.throws(() => checkBuilds(true, base), /Unexpected native platform/)
+  fs.rmdirSync(unexpected)
+  const bad = path.join(base, 'win32-x64', 'electron-38.5.0')
+  fs.mkdirSync(bad)
+  assert.throws(() => checkBuilds(true, base), /Unexpected native target/)
+  fs.rmdirSync(bad)
+  const extra = path.join(base, 'linux-x64', 'node-abi-127', 'debug.pdb')
+  fs.writeFileSync(extra, 'unexpected')
+  assert.throws(() => checkBuilds(true, base), /Unexpected native file/)
+  fs.unlinkSync(extra)
+  fs.rmSync(path.join(base, 'darwin-arm64', 'electron-abi-150'), {
+    recursive: true,
+  })
+  assert.throws(
+    () => checkBuilds(true, base),
+    /Missing builds: darwin-arm64\/electron-abi-150/,
+  )
 })

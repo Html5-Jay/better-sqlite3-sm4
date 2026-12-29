@@ -6,7 +6,7 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const { execFileSync } = require('node:child_process')
-const { createHash } = require('node:crypto')
+const { createHash, randomBytes, randomUUID } = require('node:crypto')
 const { root } = require('../lib/artifact')
 const { checkBuilds } = require('./check-builds')
 const pkg = require('../package.json')
@@ -62,6 +62,16 @@ function testInstall(archive, release, electron) {
       archive,
     ])
     const folder = path.join(temp, 'node_modules', pkg.name)
+    const installed = JSON.parse(
+      fs.readFileSync(path.join(folder, 'package.json'), 'utf8'),
+    )
+    assert.equal(installed.name, pkg.name)
+    assert.equal(installed.version, pkg.version)
+    assert.deepEqual(
+      fs.readFileSync(path.join(folder, 'README.md')),
+      fs.readFileSync(path.join(root, 'README.md')),
+      'Installed package README differs from the release source',
+    )
     checkBuilds(release, path.join(folder, 'build'))
     const cli = path.join(temp, 'consumer.cjs')
     fs.copyFileSync(path.join(root, 'test/consumer.cjs'), cli)
@@ -71,11 +81,39 @@ function testInstall(archive, release, electron) {
       env: { ...process.env, NODE_PATH: '' },
     })
     if (electron) {
+      const electronEnv = {
+        ...process.env,
+        NODE_PATH: '',
+        ELECTRON_RUN_AS_NODE: '1',
+      }
       execFileSync(electron, [cli], {
         cwd: temp,
         stdio: 'inherit',
-        env: { ...process.env, NODE_PATH: '', ELECTRON_RUN_AS_NODE: '1' },
+        env: electronEnv,
       })
+      const interop = path.join(temp, 'interop.cjs')
+      fs.copyFileSync(path.join(root, 'test/interop.cjs'), interop)
+      const data = {
+        file: path.join(temp, 'interop.sqlite'),
+        key: randomBytes(32).toString('hex'),
+        databaseId: randomUUID(),
+      }
+      for (const [step, runtime] of [
+        process.execPath,
+        electron,
+        process.execPath,
+      ].entries()) {
+        execFileSync(runtime, [interop], {
+          cwd: temp,
+          stdio: ['pipe', 'inherit', 'inherit'],
+          input: JSON.stringify({ ...data, step }),
+          env:
+            runtime === electron
+              ? electronEnv
+              : { ...process.env, NODE_PATH: '' },
+        })
+      }
+      console.log('Node.js → Electron → Node.js round trip passed')
     }
   } finally {
     fs.rmSync(temp, { recursive: true, force: true })

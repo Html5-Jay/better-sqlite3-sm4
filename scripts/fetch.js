@@ -1,17 +1,17 @@
 'use strict'
 
-const fs = require('node:fs')
 const path = require('node:path')
+const fs = require('node:fs')
 const { execFileSync } = require('node:child_process')
-const { cache, inputs, requiredInputs, verify } = require('./inputs')
+const { cache, requiredInputs, verify } = require('./inputs')
+const { checkRuntime, targetFor } = require('../lib/targets')
 
-fs.mkdirSync(cache, { recursive: true })
-for (const name of requiredInputs(process.argv[2] || 'node')) {
-  const { file, url } = inputs[name]
-  const destination = path.join(cache, file)
+function fetchVerified(input) {
+  fs.mkdirSync(cache, { recursive: true })
+  const destination = path.join(cache, input.file)
   if (!fs.existsSync(destination)) {
     const temp = fs.mkdtempSync(path.join(cache, 'download-'))
-    const partial = path.join(temp, file)
+    const partial = path.join(temp, input.file)
     try {
       execFileSync(
         'curl',
@@ -21,21 +21,34 @@ for (const name of requiredInputs(process.argv[2] || 'node')) {
           '--proto',
           '=https',
           '--retry',
-          '2',
+          '3',
+          '--retry-all-errors',
           '--max-time',
-          '180',
+          '300',
           '--output',
           partial,
-          url,
+          input.url,
         ],
         { stdio: 'inherit' },
       )
-      verify(name, partial)
+      verify(input, partial)
       fs.renameSync(partial, destination)
     } finally {
       fs.rmSync(temp, { recursive: true, force: true })
     }
   }
-  verify(name)
-  console.log('SHA-256 OK  ' + file)
+  verify(input)
+  console.log('SHA-256 OK  ' + input.file)
+  return destination
 }
+
+if (require.main === module) {
+  const [runtime = 'node', major, ...extra] = process.argv.slice(2)
+  if (extra.length || (runtime === 'node' && major !== undefined))
+    throw new Error('Usage: node scripts/fetch.js [node | electron <major>]')
+  const target =
+    runtime === 'node' ? checkRuntime('node') : targetFor(runtime, major)
+  for (const input of Object.values(requiredInputs(target)))
+    fetchVerified(input)
+}
+module.exports = { fetchVerified }

@@ -38,6 +38,26 @@ module.exports = function patchWrapper(wrapper) {
       throw new Error(`Expected exactly one policy patch site: ${file}`)
     fs.writeFileSync(name, source.replace(before, after))
   }
+  // V8 15 restored the original names and removed the V2 aliases in Electron 45.
+  patch(
+    'src/util/macros.cpp',
+    '#define GET_PROTOTYPE(obj) ((obj)->GetPrototypeV2())',
+    `#if V8_MAJOR_VERSION >= 15
+#define GET_PROTOTYPE(obj) ((obj)->GetPrototype())
+#else
+#define GET_PROTOTYPE(obj) ((obj)->GetPrototypeV2())
+#endif`,
+  )
+  patch(
+    'src/util/macros.cpp',
+    '#define PROPERTY_HOLDER(info) (info).HolderV2()',
+    `#if V8_MAJOR_VERSION >= 15
+#define PROPERTY_HOLDER(info) (info).Holder()
+#else
+#define PROPERTY_HOLDER(info) (info).HolderV2()
+#endif`,
+  )
+
   // Keep Database::State's prefix layout intact (Statement uses reinterpret_cast).
   patch(
     'src/objects/database.hpp',

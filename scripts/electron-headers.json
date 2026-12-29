@@ -1,0 +1,34 @@
+{
+  "38.0.0": {
+    "headers": "cd3451efab6e473682d044c59ed1ff0d907667779dbf813a27123d00dd3bad3b",
+    "nodeLib": "ffa29a8db1e9d71c249c9877f93b75e99801177e16d734067bf1174e3d5720be"
+  },
+  "39.0.0": {
+    "headers": "fb95f3a53d5dcf0c5f850f31b93c64ef64e864e6cea5309cdf2a354a29e7350f",
+    "nodeLib": "b6be2e1f7279b34debeb95fe6b9824398ca6525887fdd4257c7b2079bdcae653"
+  },
+  "40.0.0": {
+    "headers": "aeea62089744bd2361fe387a21dbd096ab1e0b8d38e1c0a3ba0e46c04f358157",
+    "nodeLib": "2d6774106dcf9d597bbdd89bd4ab478009ecf3ff7537b26a8c85e97755b540cf"
+  },
+  "41.0.0": {
+    "headers": "d61756248827574d7cc63ae20ec56b55aae16d5dfd9566bb67d46c2ae5a45d3f",
+    "nodeLib": "e26d4e47dfe0ad73b5d2271f58e55c9ebf3c66bd63a61eaae7571c60895ceabb"
+  },
+  "42.0.0": {
+    "headers": "8152b550f8e1585defab0e0f81070d4d00576da98c27513421c9645e2c5074aa",
+    "nodeLib": "f2ba9d9c6211b723c9ccce54144e6cd5eaec00cacfe4cfb4df40247a4fedace1"
+  },
+  "43.0.0": {
+    "headers": "922bb811a5b1a18d92c855fea28af33087a0b8ef0ba78a115e6d560f6505a662",
+    "nodeLib": "f879ecea75fbeff2ee22f091915906002ef3f3cceff44c4dd83d982adeaff7dc"
+  },
+  "44.0.0": {
+    "headers": "88bff74ed4abd0d47f70ed2f1edfb9506273f180b3acd975151ebc1eba6b9980",
+    "nodeLib": "fc08ff294c2db5f0c9184a60ba52aa756fdada5b458108b6eda2308a3da5e48f"
+  },
+  "45.0.0": {
+    "headers": "bf3ec8efe30aa2d66759f2e9e8afd05182f656edb09478424d8fb5bcddfae4f6",
+    "nodeLib": "c4ba898a42b8e5e37eeecae6e89c9831d59e0e2d9a279b4189fc2b349ac63156"
+  }
+}

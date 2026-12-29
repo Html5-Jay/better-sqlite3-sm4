@@ -12,34 +12,27 @@ SQLite page encryption with SM4-GCM and HKDF-SM3 for Node.js and Electron.
 
 ## 安装
 
-如果 [npm](https://www.npmjs.com/package/better-sqlite3-sm4) 上已有可用版本，在应用目录执行以下命令。也可以直接[从源码试用](#从源码试用)。
+在应用目录安装 [npm 包](https://www.npmjs.com/package/better-sqlite3-sm4)。
 
 ```sh
 npm install better-sqlite3-sm4
 ```
 
-驱动会根据运行时、操作系统和 CPU 架构选择原生模块。下表列出预编译目标，实际支持范围以安装包内容为准。Linux 模块使用 Ubuntu 22.04 构建。
+### 运行时兼容性
 
-| 运行时 | ABI | 目标平台 |
-| --- | --- | --- |
-| Node.js 22 | 127 | Windows x64、macOS arm64、Linux x64（glibc） |
-| Electron 38.5.0 | 139 | Windows x64、macOS arm64、Linux x64（glibc） |
+**0.2.0** 的最低目标版本为 Node.js 22.0.0 或 Electron 38.0.0，具体支持范围见下表。**0.1.0** 仅支持 Node.js 22.x 和 Electron 38.5.0。可以通过 `npm view better-sqlite3-sm4 version` 查看 npm 上的最新版本。
 
-包内有匹配的模块时，无需安装编译工具或额外下载 GmSSL。其他 ABI、Intel Mac 和 Linux musl 暂无预编译包。缺少匹配模块时，驱动会停止加载。Electron 应用请在主进程或工作线程中使用，详见[构建与接入说明](docs/build.md)。
+| 稳定运行时 | 原生模块 ABI |
+| --- | --- |
+| Node.js 22.x / 24.x / 26.x | 127 / 137 / 147 |
+| Electron 38.x / 39.x / 40.x / 41.x | 139 / 140 / 143 / 145 |
+| Electron 42.x / 43.x / 44.x / 45.x | 146 / 148 / 149 / 150 |
 
-### 从源码试用
+每个目标均面向 Windows x64、macOS arm64 和 Linux x64（glibc，Ubuntu 22.04 构建）。匹配的原生模块随包提供，安装时无需编译、下载 GmSSL 或安装其他运行时依赖。暂不提供 Intel Mac 和 Linux musl 预编译模块。
 
-在仓库根目录执行以下命令。使用 nvm 时可先执行 `nvm use`。需要 Node.js 22、npm、Python 3、C/C++ 编译工具、`curl` 和 `tar`。Windows x64 请安装 Visual Studio 2022 的「使用 C++ 的桌面开发」工作负载。其他平台和 Electron 见[构建说明](docs/build.md)。
+驱动按实际运行时、大版本和 ABI 选择模块。同一大版本的稳定版在 ABI 一致时共用二进制，例如 Electron 38.0.0 和 38.5.0 都使用 ABI 139。Electron 和独立 Node.js 分开匹配。未知版本或 ABI 会在打开数据库前被拒绝。建议新项目使用仍受官方维护的版本。
 
-```sh
-npm ci --ignore-scripts
-npm run fetch
-npm run compile:node
-npm test
-npm run example
-```
-
-[示例](examples/roundtrip.js) 在临时目录建库，写入一行中文，关闭后只读重开，最后清理示例文件。成功时输出 `sm4gcm 你好，SQLite`。要在其他项目中试用，请参见[本地安装](docs/build.md#本地安装)。
+Electron 应用请在主进程或受控工作线程中使用。部署配置、源码编译和离线验证见[构建与接入](docs/build.md)。从 0.1.0 升级无需转换数据库文件。
 
 ## 使用方式
 
@@ -121,7 +114,7 @@ try {
 - [文件格式](docs/format.md)记录页布局、密钥派生、认证字段和公开测试向量。
 - [集成测试](https://github.com/Html5-Jay/better-sqlite3-sm4/blob/main/test/driver.test.js)在临时目录使用合成数据，覆盖文件重开、错误密钥、事务、页认证、WAL 恢复、回滚日志及原生接口约束。
 
-提交改动前请运行 `npm test`。修改 C/C++、构建脚本或依赖后，先重新编译。报告故障时请附系统架构、运行时版本、错误码和最小合成示例。安全问题请按 [SECURITY.md](SECURITY.md) 私下报告。
+运行 `npm ci --ignore-scripts` 和 `npm run test:unit` 可在没有原生构件的环境中检查版本选择和分发规则。完整驱动测试使用 GitHub Actions 构建的原生模块。报告故障时请附系统架构、运行时版本、错误码和最小合成示例。安全问题请按 [SECURITY.md](SECURITY.md) 私下报告。
 
 ## 许可证
 

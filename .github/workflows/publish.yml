@@ -1,6 +1,9 @@
 name: npm release
+run-name: ${{ inputs.mode == 'publish' && 'Publish' || 'Verify' }} native drivers on ${{ github.ref_name }}
 
 on:
+  push:
+    branches: [feature]
   workflow_dispatch:
     inputs:
       mode:
@@ -15,14 +18,44 @@ permissions:
 
 concurrency:
   group: npm-release-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'push' }}
 
 jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      targets: ${{ steps.matrix.outputs.targets }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - name: Require an exact version tag already merged into main
+        if: github.event_name == 'workflow_dispatch' && inputs.mode == 'publish'
+        shell: bash
+        run: |
+          version=$(node -p "require('./package.json').version")
+          [[ "$GITHUB_REF" == "refs/tags/v$version" ]]
+          git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main
+      - run: npm ci --ignore-scripts
+      - run: npm run test:unit
+      - id: matrix
+        shell: bash
+        run: echo "targets=$(node scripts/ci-matrix.js)" >> "$GITHUB_OUTPUT"
+
   native:
+    needs: plan
+    name: Build ${{ matrix.target.dir }} on ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-22.04, windows-2022, macos-15]
+        target: ${{ fromJSON(needs.plan.outputs.targets) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -31,23 +64,29 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 22
+          node-version: ${{ matrix.target.node }}
           cache: npm
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.12'
       - run: npm ci --ignore-scripts
-      - run: npm run fetch -- electron
-      - run: npm run compile:node
-      - run: npm test
-      - run: node node_modules/electron/install.js
-      - name: Compile and test the Electron addon
+      - name: Compile and test the Node.js addon
+        if: matrix.target.runtime == 'node'
+        shell: bash
         run: |
-          node -e "require('node:child_process').execFileSync(process.execPath,['scripts/compile.js','electron',require('electron')],{stdio:'inherit'})"
-          node -e "require('node:child_process').execFileSync(require('electron'),['test/driver.test.js'],{stdio:'inherit',env:{...process.env,ELECTRON_RUN_AS_NODE:'1'}})"
+          npm run fetch
+          npm run compile:node
+          npm test
+          npm run example
+      - name: Compile and test the Electron addon
+        if: matrix.target.runtime == 'electron'
+        env:
+          MAJOR: ${{ matrix.target.major }}
+        shell: bash
+        run: node scripts/ci-electron.js "$MAJOR"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: native-${{ matrix.os }}
+          name: native-${{ matrix.os }}-${{ matrix.target.dir }}
           path: build/
           if-no-files-found: error
           retention-days: 3
@@ -96,35 +135,51 @@ jobs:
           retention-days: 14
 
   smoke:
-    needs: pack
+    needs: [plan, pack]
+    name: Install ${{ matrix.target.dir }} on ${{ matrix.os }}
+    env:
+      PACKAGE_SHA512: ${{ needs.pack.outputs.digest }}
+      RUNTIME: ${{ matrix.target.runtime }}
+      MAJOR: ${{ matrix.target.major }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-22.04, windows-2022, macos-15]
+        target: ${{ fromJSON(needs.plan.outputs.targets) }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 22
+          node-version: ${{ matrix.target.node }}
+          check-latest: ${{ matrix.target.runtime == 'node' }}
           cache: npm
       - run: npm ci --ignore-scripts
-      - run: node node_modules/electron/install.js
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: npm-package
           path: dist
-      - name: Test the final tarball on both runtimes
-        run: npm run test:release
-        env:
-          PACKAGE_SHA512: ${{ needs.pack.outputs.digest }}
+      - name: Test the unchanged archive on the selected runtime
+        shell: bash
+        run: npm run test:release -- "$RUNTIME" "$MAJOR"
+      - name: Select the earliest stable Node.js in this major
+        if: matrix.target.runtime == 'node'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '${{ matrix.target.major }}.0.0'
+          package-manager-cache: false
+      - name: Test the same archive with the minimum Node.js
+        if: matrix.target.runtime == 'node'
+        shell: bash
+        run: npm run test:release -- node "$MAJOR"
 
   publish:
     needs: [pack, smoke]
     if: >-
+      github.event_name == 'workflow_dispatch' &&
       inputs.mode == 'publish' &&
       github.repository == 'Html5-Jay/better-sqlite3-sm4' &&
       github.ref_type == 'tag' &&

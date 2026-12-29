@@ -3,55 +3,53 @@
 const fs = require('node:fs')
 const crypto = require('node:crypto')
 const path = require('node:path')
-const {
-  root,
-  sha256,
-  wrapperVersion,
-  electronVersion,
-} = require('../lib/artifact')
-
+const { root, sha256, wrapperVersion } = require('../lib/artifact')
+const pins = require('./electron-headers.json')
 const cache = path.join(root, '.cache')
-const electronBase =
-  'https://artifacts.electronjs.org/headers/dist/v' + electronVersion + '/'
-const inputs = {
-  gmssl: {
-    file: 'GmSSL-3.2.0.tar.gz',
-    url: 'https://codeload.github.com/guanzhi/GmSSL/tar.gz/refs/tags/v3.2.0',
-    sha256: 'b0bb50f935c1b35c614ff0a7f235b00520b86a3e9a659a681d77be6dadcb5d6b',
-  },
-  headers: {
-    file: 'node-v38.5.0-headers.tar.gz',
-    url: electronBase + 'node-v38.5.0-headers.tar.gz',
-    sha256: 'b80f9363ef5ae01ea24fef9b094c7aa92f276994f13da04c4c6dbd0e278afdc7',
-  },
-  nodeLib: {
-    file: 'node.lib',
-    url: electronBase + 'x64/node.lib',
-    sha256: '875ce74afa6ca8f24019798027eb0b57f6bec63e3f477b9188eac37018dfa474',
-  },
+const gmssl = {
+  file: 'GmSSL-3.2.0.tar.gz',
+  url: 'https://codeload.github.com/guanzhi/GmSSL/tar.gz/refs/tags/v3.2.0',
+  sha256: 'b0bb50f935c1b35c614ff0a7f235b00520b86a3e9a659a681d77be6dadcb5d6b',
 }
 
-function requiredInputs(runtime) {
-  if (!['win32', 'linux', 'darwin'].includes(process.platform))
+function requiredInputs(
+  target,
+  platform = process.platform,
+  arch = process.arch,
+) {
+  if (!['win32', 'linux', 'darwin'].includes(platform))
     throw new Error('Unsupported platform')
-  if (process.platform === 'win32' && process.arch !== 'x64')
+  if (platform === 'win32' && arch !== 'x64')
     throw new Error('Windows x64 required')
-  if (runtime === 'node') return ['gmssl']
-  if (runtime !== 'electron')
-    throw new Error('Expected node or electron as target')
-  return process.platform === 'win32'
-    ? ['gmssl', 'headers', 'nodeLib']
-    : ['gmssl', 'headers']
+  if (target.runtime === 'node') return { gmssl }
+  const version = target.headersVersion
+  const checksums = pins[version]
+  if (target.runtime !== 'electron' || !checksums)
+    throw new Error('Missing Electron build inputs')
+  const base = 'https://artifacts.electronjs.org/headers/dist/v' + version + '/'
+  const file = 'node-v' + version + '-headers.tar.gz'
+  const inputs = {
+    gmssl,
+    headers: { file, url: base + file, sha256: checksums.headers },
+  }
+  if (platform === 'win32') {
+    inputs.nodeLib = {
+      file: 'electron-v' + version + '-win-x64.lib',
+      url: base + 'x64/node.lib',
+      sha256: checksums.nodeLib,
+    }
+  }
+  return inputs
 }
 
-function verify(name, file = path.join(cache, inputs[name].file)) {
+function verify(input, file = path.join(cache, input.file)) {
   if (!fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()) {
     throw new Error(
       'Missing ' + file + '. Run npm run fetch for the selected target.',
     )
   }
-  if (sha256(file) !== inputs[name].sha256)
-    throw new Error('SHA-256 mismatch for ' + inputs[name].file)
+  if (sha256(file) !== input.sha256)
+    throw new Error('SHA-256 mismatch for ' + input.file)
   return file
 }
 
@@ -89,4 +87,4 @@ function verifiedWrapper() {
   }
   return dir
 }
-module.exports = { cache, inputs, requiredInputs, verify, verifiedWrapper }
+module.exports = { cache, requiredInputs, verify, verifiedWrapper }

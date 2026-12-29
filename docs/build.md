@@ -1,21 +1,70 @@
-# 从源码构建
+# 构建与接入
 
-## 构建环境
+## 安装预编译驱动
 
-在仓库根目录使用 Node.js 22 和 npm。编译脚本使用 npm 随附的 node-gyp，需要 Python 3、C++20 工具链、`tar`、`curl`。以下步骤面向源码开发者。应用使用已发布的预编译包时无需编译工具。
+应用只依赖 `better-sqlite3-sm4`。0.2.0 沿用单个 npm 包，扩展了其中的 Node.js 和 Electron 预编译模块。安装不触发编译，不下载 Electron 或 GmSSL。0.1.0 的运行时范围仍为 Node.js 22.x 或 Electron 38.5.0。
 
-| 目标平台 | 准备工作 |
-| --- | --- |
-| Windows x64 | 安装 x64 Node.js、Python 3、Visual Studio 2022 Build Tools，勾选「使用 C++ 的桌面开发」和 Windows SDK。在 PowerShell 中运行 |
-| macOS | 安装 Xcode Command Line Tools。首次安装可运行 `xcode-select --install` |
-| Linux | 使用提供 `getentropy` 的系统，安装 GCC / G++、make 和 Python 3 |
+加载器在第一次调用 `openDatabase` 时读取实际进程的运行时、大版本和 `process.versions.modules`（原生模块 ABI），再按系统和 CPU 架构选择文件。Electron 按 `process.versions.electron` 判断，不能用它内置的 Node.js 版本选择普通 Node.js 模块。
 
-## Node.js
+| 运行时 | 支持的稳定版 | 对应 ABI，按大版本顺序 |
+| --- | --- | --- |
+| Node.js | 22.x、24.x、26.x | 127、137、147 |
+| Electron | 38.x、39.x、40.x、41.x | 139、140、143、145 |
+| Electron | 42.x、43.x、44.x、45.x | 146、148、149、150 |
 
-在仓库根目录运行以下命令。使用 nvm 时可先执行 `nvm use` 切换到仓库指定的 Node.js 版本。
+目标平台为 Windows x64、Linux x64（glibc，Ubuntu 22.04 构建）和 macOS arm64。完整的 0.2.0 包包含 33 个原生模块，每个模块都有独立的 `manifest.json`。安装时会下载全部平台的模块，运行时只加载与当前进程匹配的一个。以下为两个目录示例。
+
+```text
+build/win32-x64/node-abi-137/better_sqlite3.node
+build/win32-x64/electron-abi-139/better_sqlite3.node
+```
+
+不接受预发布运行时、未知 ABI 或表外的大版本。旧版兼容性只指驱动适配，新项目应使用[受维护的 Node.js](https://nodejs.org/en/about/previous-releases) 或[受维护的 Electron](https://releases.electronjs.org/schedule)。从 0.1.0 更新驱动不改变数据库文件格式，原库继续使用相同的密钥和数据库 ID。
+
+### Electron 接入
+
+在主进程或受控工作线程中调用驱动。将 `better-sqlite3-sm4` 声明为打包器的外部依赖，保留 CommonJS 的 `require` 和 `__dirname`。不要向渲染进程暴露密钥、任意 SQL 或任意文件路径。
+
+部署时保留 npm 包内的 `index.js`、`package.json`、`lib/`、`scripts/`、`native/`、许可文件以及目标 `build/<平台>-<架构>/<运行时>-abi-<ABI>/` 下配套的二进制和清单。不要改写这些构建输入。使用 electron-builder 时，可将 `node_modules/better-sqlite3-sm4/build/**/*.node` 加入 `asarUnpack`。不需要对本模块再执行 electron-rebuild。
+
+### 查看实际运行环境
+
+在运行驱动的进程里执行以下代码，尤其注意终端中的 Node.js 和 Electron 主进程可能不同。
+
+```js
+console.log({
+  platform: process.platform,
+  arch: process.arch,
+  node: process.versions.node,
+  electron: process.versions.electron,
+  abi: process.versions.modules,
+})
+```
+
+## 源码验证
+
+在仓库根目录使用 Node.js 22、24 或 26 的稳定版。以下命令只检查 JavaScript、运行时选择、校验清单和上游补丁，不编译原生模块。
 
 ```sh
 npm ci --ignore-scripts
+npm run test:unit
+```
+
+[GitHub Actions](../.github/workflows/publish.yml) 根据[目标表](../lib/targets.js)分别编译每个 ABI，执行驱动回归测试，然后合并所有平台的构件并打包一次。安装测试核对同一个压缩包的 SHA-512，在独立目录中离线安装并读写数据库。
+
+- Node.js 在每个支持的大版本上运行回归测试，并使用该大版本的首个稳定版和当前补丁版测试最终压缩包。
+- Electron 使用各大版本的首个稳定版头文件构建，通过 `ELECTRON_RUN_AS_NODE=1` 运行原生驱动测试。在同一大版本的首版和[固定的后续补丁版](../scripts/electron-runtimes.json)上验证安装，同时验证 Node.js 与 Electron 交替读写同一数据库。38.x 额外覆盖 38.5.0。
+- 添加新的大版本时，需确认官方 ABI、头文件、Windows 链接库及对应测试运行时的 SHA-256，并通过完整平台矩阵。不要将旧的二进制重命名后复用。
+
+## 从源码编译单个目标
+
+以下命令仅供需要自行构建的开发者参考。源码构建需要 npm 自带的 node-gyp、Python 3、C++20 工具链、`tar` 和 `curl`。Windows x64 需要 Visual Studio 2022 C++ Build Tools 和 Windows SDK，macOS 需要 Xcode 命令行工具，Linux 需要 GCC/G++、make 和支持 `getentropy` 的系统。
+
+### Node.js
+
+使用目标大版本的 Node.js，完成上述依赖安装后再编译。
+
+```sh
 npm run fetch
 npm run compile:node
 npm test
@@ -23,69 +72,39 @@ npm run example
 npm run test:package
 ```
 
-`npm ci --ignore-scripts` 跳过上游依赖的原生模块安装脚本。`npm run fetch` 下载固定版本的 GmSSL 源码并校验 SHA-256。编译脚本在临时副本中应用补丁。`npm run test:package` 在临时项目中离线安装本地包，验证建库、写入和重开。
+编译脚本优先使用本机 Node.js 的头文件。Windows 或缺少头文件的环境可能需要 node-gyp 下载对应开发文件。编译结果写入 `build/<平台>-<架构>/node-abi-<ABI>/`。
 
-脚本按平台、架构和 ABI 选择 `build/<平台>-<架构>/node-abi-<ABI>/`。目录包含 `better_sqlite3.node` 和 `manifest.json`。清单中的 `packageVersion` 记录 npm 包版本，`formatVersion` 记录新建数据库的默认格式号。运行时分别校验两者、文件摘要和原生 profile。升级包时需要重新构建匹配的原生模块，已有数据库仍按各自的[文件格式](format.md)读写。
+### Electron
 
-脚本优先使用 Node.js 安装目录中的头文件。Windows 或本机缺少头文件时，node-gyp 可能需要从 Node.js 官方站点下载对应版本的开发文件。离线构建请提前准备 npm 缓存、Node.js 头文件和平台链接库。
+由普通 Node.js 启动编译脚本。指定 Electron 大版本和受信任的、相同平台与架构的可执行文件，以下示例使用 38.x。
+
+```sh
+npm run fetch -- electron 38
+npm run compile:electron -- 38 /path/to/Electron
+```
+
+Windows 使用 `electron.exe` 的路径，macOS 使用 `Electron.app/Contents/MacOS/Electron`，Linux 使用 `electron`。该程序必须支持 `ELECTRON_RUN_AS_NODE`。脚本会用实际可执行文件校验 ABI、平台、架构和驱动标识，再将二进制与清单写入 `build/<平台>-<架构>/electron-abi-<ABI>/`。不会打包桌面应用。
 
 ### 本地安装
 
-完成编译后，在仓库根目录执行 `npm pack`，再到应用目录安装生成的 `.tgz` 文件。请把示例路径替换为实际路径和文件名。
+在仓库根目录编译当前 Node.js 目标后，可以用 `npm pack` 打出仅包含已编译目标的测试包，在测试项目中执行 `npm install /path/to/better-sqlite3-sm4-0.2.0.tgz`。完整发布包必须通过 `npm run check:release` 以及最终安装验证。
 
-```sh
-npm install /path/to/better-sqlite3-sm4-0.1.0.tgz
-```
+## 构建输入
 
-本地包只包含已编译的原生模块。如果只执行了 `npm run compile:node`，请在相同平台和架构的 Node.js 22 环境中使用。
+| 输入 | 版本和来源 |
+| --- | --- |
+| better-sqlite3-multiple-ciphers | 12.11.1，锁文件固定版本，校验完整的 `src` 和 `deps` |
+| SQLite3 Multiple Ciphers / SQLite | 2.3.5 / 3.53.2，由上游依赖提供 |
+| GmSSL | [3.2.0 源码归档](https://codeload.github.com/guanzhi/GmSSL/tar.gz/refs/tags/v3.2.0) |
+| Electron 头文件及 Windows x64 链接库 | [按版本锁定 SHA-256](../scripts/electron-headers.json)，来自 Electron 官方分发站 |
+| Electron 测试运行时 | [官方发布页](https://github.com/electron/electron/releases)，仅 CI 测试使用 |
 
-## Electron 38.5.0
+[下载脚本](../scripts/fetch.js)会验证缓存和新文件。Windows 链接库按版本单独存为 `electron-v<版本>-win-x64.lib`，避免不同 ABI 的文件相互覆盖。源码构建只修改临时副本。
 
-Electron 和普通 Node.js 使用独立的原生模块。当前适配版本固定为 `38.5.0`，请在目标平台使用对应架构的 Electron 可执行文件，并在普通 Node.js 22 环境下运行下面的命令。传入可信 Electron 的真实可执行文件路径，不能传应用的安装程序或 `.cmd` 启动脚本。
+## 常见错误
 
-Windows PowerShell 示例，假设本机已有 Electron 38.5.0 可执行文件。
-
-```powershell
-$electron = 'C:\path\to\electron.exe'
-npm ci --ignore-scripts
-npm run fetch -- electron
-npm run compile:electron -- "$electron"
-```
-
-macOS 或 Linux 的命令相同。macOS 可执行文件一般位于 `Electron.app/Contents/MacOS/Electron`。如需使用仓库锁定的开发依赖，可执行 `node node_modules/electron/install.js` 下载目标 Electron，然后用 `node -p "require('electron')"` 取得路径。编译脚本只构建驱动，在子进程中设置 `ELECTRON_RUN_AS_NODE=1`，由目标运行时加载原生模块并执行自检。验证成功后才安装到 `build/<平台>-<架构>/electron-38.5.0/`。
-
-从 PowerShell 在该运行时执行往返示例。目标 Electron 需要允许 `ELECTRON_RUN_AS_NODE`。
-
-```powershell
-$env:ELECTRON_RUN_AS_NODE = '1'
-try {
-  & $electron .\examples\roundtrip.js
-} finally {
-  Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
-}
-```
-
-在主进程或受控工作线程加载本项目。将仓库作为独立模块保留，避免打包器内联 `require` 与 `__dirname`。部署时保留 `index.js`、`lib/`、`package.json`、`native/`、`scripts/`、对应的 `build/` 子目录和许可声明。原生文件请放在 ASAR 外。加载器会复核构建输入摘要，因此源文件需要与编译时逐字节一致。不要向渲染进程开放密钥、任意 SQL 或文件路径参数。
-
-### 使用已安装的 npm 包
-
-应用只需要加载 `require('better-sqlite3-sm4')`。使用打包器时，请将其标记为外部依赖。使用 electron-builder 时，可在现有配置中把 `node_modules/better-sqlite3-sm4/build/**/*.node` 加入 `asarUnpack`。如果部署工具会重写或删除脚本，应保留整个驱动模块，避免摘要校验失败。安装后的包不含开发依赖。如需重新编译，请按对应版本标签检出源码。
-
-## 输入和版本
-
-| 输入 | 固定版本 | 来源 |
-| --- | --- | --- |
-| better-sqlite3-multiple-ciphers | 12.11.1 | `npm ci` 安装，脚本校验 `src` 和 `deps` 完整内容 |
-| SQLite3 Multiple Ciphers / SQLite | 2.3.5 / 3.53.2 | 上述依赖内置 |
-| GmSSL | 3.2.0 | [源码归档](https://codeload.github.com/guanzhi/GmSSL/tar.gz/refs/tags/v3.2.0) |
-| Electron 头文件 | 38.5.0 | [headers](https://artifacts.electronjs.org/headers/dist/v38.5.0/node-v38.5.0-headers.tar.gz)，仅 Electron 目标需要 |
-| Windows x64 链接库 | 38.5.0 | [node.lib](https://artifacts.electronjs.org/headers/dist/v38.5.0/x64/node.lib)，仅 Windows Electron 目标需要 |
-
-下载脚本使用 `curl`，预期文件名、URL 和 SHA-256 集中在 [scripts/inputs.js](../scripts/inputs.js)。可将已验证的 `GmSSL-3.2.0.tar.gz`、`node-v38.5.0-headers.tar.gz` 和 `node.lib` 按目标需要放入 `.cache/`。`fetch` 会复核已有文件。编译脚本在解压前再次检查摘要。
-
-## 排查
-
-- `Missing native module for …` 表示当前运行时缺少对应的原生模块。用 `node -p "[process.platform, process.arch, process.versions.modules]"` 查看 Node.js 的平台、架构和 ABI。
-- `Native build mismatch` 表示代码、清单或产物不一致。确认源码来源后，重新为目标运行时编译。更新 Electron、SQLite3MC 或 GmSSL 需要重新核对源码补丁、验证向量和恢复行为。
-- `SHA-256 mismatch` 表示下载内容与固定版本不一致。检查缓存文件来源和代理返回内容，保留校验步骤。
-- `SQLITE_NOTADB` 可能由密钥或 UUID 不匹配、文件格式不同或页损坏引起。保留主文件和相关日志，核对凭据与备份。
+- `Unsupported runtime` 表示实际进程的版本或 ABI 不在支持范围内。对照上表和进程信息。
+- `Missing native module` 表示所需平台或 ABI 的文件缺失。检查安装包、打包器配置和 ASAR 解包目录。
+- `Native build mismatch` 表示源码、版本、ABI 或二进制摘要与清单不一致。恢复完整的对应版本，保留校验。
+- `SHA-256 mismatch` 表示下载内容与锁定的上游文件不一致，检查文件来源和缓存。
+- `SQLITE_NOTADB` 可能由密钥、数据库 ID、文件格式或数据页异常引起。保留数据库、WAL 和日志文件，先在备份上排查。
