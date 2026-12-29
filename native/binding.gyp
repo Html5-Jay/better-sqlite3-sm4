@@ -37,6 +37,11 @@
       'msvs_settings': {'VCCLCompilerTool': {'AdditionalOptions': ['/std:c++20']}},
       'conditions': [
         ['OS=="win"', {'libraries': ['advapi32.lib']}],
+        # GCC rejects [[deprecated]] before V8_EXPORT on String::Value in
+        # Electron 43-45. Drop only node-gyp's opt-in V8 annotation there.
+        ['OS=="linux" and node_module_version in [148, 149, 150]', {
+          'defines!': ['V8_DEPRECATION_WARNINGS=1']
+        }],
         ['OS=="linux"', {'ldflags': ['-Wl,-Bsymbolic', '-Wl,--exclude-libs,ALL']}]
       ]
     }

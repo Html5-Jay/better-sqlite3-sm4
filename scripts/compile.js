@@ -5,7 +5,13 @@ const fs = require('node:fs')
 const { execFileSync } = require('node:child_process')
 const { root, artifactDir } = require('../lib/artifact')
 const { checkRuntime, targetFor } = require('../lib/targets')
-const { cache, requiredInputs, verify, verifiedWrapper } = require('./inputs')
+const {
+  cache,
+  requiredInputs,
+  verify,
+  extract,
+  verifiedWrapper,
+} = require('./inputs')
 const patchWrapper = require('./patch-wrapper')
 
 const [kind, major, executable, ...rest] = process.argv.slice(2)
@@ -49,22 +55,8 @@ const upstream = verifiedWrapper()
 const work = fs.mkdtempSync(path.join(cache, 'compile-'))
 const wrapper = path.join(work, 'wrapper')
 
-function extract(archive) {
-  const listing = execFileSync('tar', ['-tzf', archive], { encoding: 'utf8' })
-  for (const file of listing.trim().split(/\r?\n/)) {
-    if (
-      path.isAbsolute(file) ||
-      file.includes('\\') ||
-      file.split('/').includes('..')
-    ) {
-      throw new Error('Unsafe archive entry')
-    }
-  }
-  execFileSync('tar', ['-xzf', archive, '-C', work], { stdio: 'inherit' })
-}
-
 function compile() {
-  extract(inputs.gmssl)
+  extract(inputs.gmssl, work)
   fs.mkdirSync(wrapper)
   for (const name of ['src', 'deps']) {
     fs.cpSync(path.join(upstream, name), path.join(wrapper, name), {
@@ -83,7 +75,7 @@ function compile() {
 
   const args = [gyp, 'rebuild', '--release', '--arch=' + process.arch]
   if (kind === 'electron') {
-    extract(inputs.headers)
+    extract(inputs.headers, work)
     const headers = path.join(work, 'node_headers')
     if (inputs.nodeLib) {
       fs.mkdirSync(path.join(headers, 'Release'), { recursive: true })

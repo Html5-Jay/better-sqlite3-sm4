@@ -50,12 +50,11 @@ jobs:
 
   native:
     needs: plan
-    name: Build ${{ matrix.target.dir }} on ${{ matrix.os }}
+    name: Build ${{ matrix.label }} on ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, windows-2022, macos-15]
-        target: ${{ fromJSON(needs.plan.outputs.targets) }}
+        include: ${{ fromJSON(needs.plan.outputs.targets) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -64,14 +63,14 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: ${{ matrix.target.node }}
+          node-version: ${{ matrix.node }}
           cache: npm
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.12'
       - run: npm ci --ignore-scripts
       - name: Compile and test the Node.js addon
-        if: matrix.target.runtime == 'node'
+        if: matrix.runtime == 'node'
         shell: bash
         run: |
           npm run fetch
@@ -79,14 +78,25 @@ jobs:
           npm test
           npm run example
       - name: Compile and test the Electron addon
-        if: matrix.target.runtime == 'electron'
+        if: matrix.runtime == 'electron'
         env:
-          MAJOR: ${{ matrix.target.major }}
+          MAJORS: ${{ join(matrix.majors, ' ') }}
         shell: bash
-        run: node scripts/ci-electron.js "$MAJOR"
+        run: |
+          read -r -a majors <<< "${MAJORS:?Missing Electron majors}"
+          failed=0
+          for major in "${majors[@]}"; do
+            echo "::group::Build and test Electron $major.x"
+            if ! node scripts/ci-electron.js "$major"; then
+              echo "::error::Electron $major.x build or driver test failed"
+              failed=1
+            fi
+            echo "::endgroup::"
+          done
+          exit "$failed"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: native-${{ matrix.os }}-${{ matrix.target.dir }}
+          name: native-${{ matrix.os }}-${{ matrix.label }}
           path: build/
           if-no-files-found: error
           retention-days: 3
@@ -136,16 +146,15 @@ jobs:
 
   smoke:
     needs: [plan, pack]
-    name: Install ${{ matrix.target.dir }} on ${{ matrix.os }}
+    name: Install ${{ matrix.label }} on ${{ matrix.os }}
     env:
       PACKAGE_SHA512: ${{ needs.pack.outputs.digest }}
-      RUNTIME: ${{ matrix.target.runtime }}
-      MAJOR: ${{ matrix.target.major }}
+      RUNTIME: ${{ matrix.runtime }}
+      MAJORS: ${{ join(matrix.majors, ' ') }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, windows-2022, macos-15]
-        target: ${{ fromJSON(needs.plan.outputs.targets) }}
+        include: ${{ fromJSON(needs.plan.outputs.targets) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
@@ -154,8 +163,8 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: ${{ matrix.target.node }}
-          check-latest: ${{ matrix.target.runtime == 'node' }}
+          node-version: ${{ matrix.node }}
+          check-latest: ${{ matrix.runtime == 'node' }}
           cache: npm
       - run: npm ci --ignore-scripts
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -164,17 +173,28 @@ jobs:
           path: dist
       - name: Test the unchanged archive on the selected runtime
         shell: bash
-        run: npm run test:release -- "$RUNTIME" "$MAJOR"
+        run: |
+          read -r -a majors <<< "${MAJORS:?Missing runtime majors}"
+          failed=0
+          for major in "${majors[@]}"; do
+            echo "::group::Test archive on $RUNTIME $major.x"
+            if ! npm run test:release -- "$RUNTIME" "$major"; then
+              echo "::error::Archive test failed on $RUNTIME $major.x"
+              failed=1
+            fi
+            echo "::endgroup::"
+          done
+          exit "$failed"
       - name: Select the earliest stable Node.js in this major
-        if: matrix.target.runtime == 'node'
+        if: matrix.runtime == 'node'
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '${{ matrix.target.major }}.0.0'
+          node-version: '${{ matrix.node }}.0.0'
           package-manager-cache: false
       - name: Test the same archive with the minimum Node.js
-        if: matrix.target.runtime == 'node'
+        if: matrix.runtime == 'node'
         shell: bash
-        run: npm run test:release -- node "$MAJOR"
+        run: npm run test:release -- node "$MAJORS"
 
   publish:
     needs: [pack, smoke]

@@ -3,6 +3,7 @@
 const fs = require('node:fs')
 const crypto = require('node:crypto')
 const path = require('node:path')
+const childProcess = require('node:child_process')
 const { root, sha256, wrapperVersion } = require('../lib/artifact')
 const pins = require('./electron-headers.json')
 const cache = path.join(root, '.cache')
@@ -53,6 +54,30 @@ function verify(input, file = path.join(cache, input.file)) {
   return file
 }
 
+function extract(archive, destination) {
+  // Git Bash's GNU tar treats a drive prefix such as D: as a remote host.
+  // Feed the same verified bytes to both passes, with no paths in tar's argv.
+  const options = { cwd: destination, input: fs.readFileSync(archive) }
+  const listing = childProcess.execFileSync('tar', ['-tzf', '-'], {
+    ...options,
+    encoding: 'utf8',
+  })
+  for (const file of listing.trim().split(/\r?\n/)) {
+    if (
+      path.win32.isAbsolute(file) ||
+      file.includes(':') ||
+      file.includes('\\') ||
+      file.split('/').includes('..')
+    ) {
+      throw new Error('Unsafe archive entry')
+    }
+  }
+  childProcess.execFileSync('tar', ['-xzf', '-'], {
+    ...options,
+    stdio: ['pipe', 'inherit', 'inherit'],
+  })
+}
+
 // Patches depend on the full source tree, including build flags and helper files.
 function verifiedWrapper() {
   const pkg = require.resolve('better-sqlite3-multiple-ciphers/package.json')
@@ -87,4 +112,4 @@ function verifiedWrapper() {
   }
   return dir
 }
-module.exports = { cache, requiredInputs, verify, verifiedWrapper }
+module.exports = { cache, requiredInputs, verify, extract, verifiedWrapper }

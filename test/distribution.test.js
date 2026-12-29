@@ -2,6 +2,7 @@
 
 const assert = require('node:assert/strict')
 const { test } = require('node:test')
+const childProcess = require('node:child_process')
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
@@ -16,7 +17,12 @@ const {
 const { checkRuntime, targets, targetFor } = require('../lib/targets')
 const { checkBuilds, releaseHosts } = require('../scripts/check-builds')
 const { checkFiles } = require('../scripts/test-package')
-const { requiredInputs, verify, verifiedWrapper } = require('../scripts/inputs')
+const {
+  requiredInputs,
+  verify,
+  extract,
+  verifiedWrapper,
+} = require('../scripts/inputs')
 const { runtimeInput, versionsFor } = require('../scripts/ci-electron')
 const matrix = require('../scripts/ci-matrix')
 const pkg = require('../package.json')
@@ -102,7 +108,7 @@ test('does not fall back to another major, embedded Node, or prerelease', () => 
   assert.throws(() => targetFor('electron', '..'), /Unsupported build target/)
 })
 
-test('release slots, CI, npm engines and lockfile agree', () => {
+test('release slots, npm engines and lockfile agree', () => {
   assert.equal(formatVersion, 1)
   assert.equal(
     pkg.engines.node,
@@ -117,15 +123,39 @@ test('release slots, CI, npm engines and lockfile agree', () => {
   assert.deepEqual(lock.packages[''].devDependencies, pkg.devDependencies)
   assert.equal(targets.length, 11)
   assert.equal(new Set(targets.map((t) => t.dir)).size, 11)
-  assert.equal(matrix.length, 11)
-  for (const { runtime, major, dir, node } of matrix) {
-    assert.equal(dir, targetFor(runtime, major).dir)
+})
+
+test('each build and install matrix covers all 33 slots exactly once', () => {
+  const hosts = {
+    'ubuntu-22.04': 'linux-x64',
+    'windows-2022': 'win32-x64',
+    'macos-15': 'darwin-arm64',
+  }
+  const artifacts = new Set()
+  const slots = []
+  for (const { os, label, runtime, majors, node } of matrix) {
+    const artifact = os + '-' + label
+    assert.ok(!artifacts.has(artifact))
+    artifacts.add(artifact)
     assert.ok(expected.node[node])
-    if (runtime === 'node') assert.equal(major, node)
+    assert.ok(majors.length)
+    if (runtime === 'node') assert.deepEqual(majors, [node])
+    for (const major of majors) {
+      const { dir } = targetFor(runtime, major)
+      slots.push(hosts[os] + '/' + dir)
+    }
   }
   assert.deepEqual(
-    matrix.map((t) => t.dir),
-    targets.map((t) => t.dir),
+    slots.sort(),
+    releaseHosts
+      .flatMap((host) => targets.map((t) => host + '/' + t.dir))
+      .sort(),
+  )
+  const mac = matrix.filter((job) => job.os === 'macos-15')
+  assert.equal(mac.length, 4)
+  assert.deepEqual(
+    mac.find((job) => job.runtime === 'electron').majors,
+    Object.keys(expected.electron),
   )
 })
 
@@ -197,6 +227,40 @@ test('invalid download hashes fail before extraction', (t) => {
       ),
     /SHA-256 mismatch/,
   )
+})
+
+test('tar receives bytes on stdin and rejects unsafe entries before extraction', (t) => {
+  const dir = tempDir(t)
+  const file = path.join(dir, 'input.tar.gz')
+  const bytes = Buffer.from([0x1f, 0x8b, 0x00, 0xff])
+  fs.writeFileSync(file, bytes)
+  let listing = 'src/\r\nsrc/file.c\r\n'
+  const calls = []
+  t.mock.method(childProcess, 'execFileSync', (command, args, options) => {
+    assert.equal(command, 'tar')
+    assert.equal(options.cwd, dir)
+    assert.deepEqual(options.input, bytes)
+    calls.push(args)
+    return listing
+  })
+  extract(file, dir)
+  assert.deepEqual(calls, [
+    ['-tzf', '-'],
+    ['-xzf', '-'],
+  ])
+  for (const entry of [
+    '../outside',
+    'src/../../outside',
+    '/abs',
+    'D:/abs',
+    'D:local',
+    'src\\file',
+  ]) {
+    calls.length = 0
+    listing = 'src/file.c\n' + entry + '\n'
+    assert.throws(() => extract(file, dir), /Unsafe archive entry/)
+    assert.deepEqual(calls, [['-tzf', '-']])
+  }
 })
 
 test('upstream policy and V8 patch sites match the locked source', (t) => {
