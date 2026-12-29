@@ -1,0 +1,44 @@
+name: Verify a Node.js driver
+description: Build one ABI or check its release archive on the latest and first stable versions.
+inputs:
+  major:
+    description: Node.js major version
+    required: true
+  phase:
+    description: build or smoke
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: ${{ inputs.major }}
+        check-latest: ${{ inputs.phase == 'smoke' }}
+        package-manager-cache: false
+    - name: Build and test this Node.js ABI
+      if: inputs.phase == 'build'
+      shell: bash
+      run: |
+        npm ci --ignore-scripts
+        npm run fetch
+        npm run compile:node
+        npm test
+        npm run example
+    - name: Test the archive on the latest patch
+      if: inputs.phase == 'smoke'
+      shell: bash
+      env:
+        MAJOR: ${{ inputs.major }}
+      run: npm run test:release -- node "$MAJOR"
+    - name: Select the first stable version
+      if: inputs.phase == 'smoke'
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: '${{ inputs.major }}.0.0'
+        package-manager-cache: false
+    - name: Test the same archive on the minimum version
+      if: inputs.phase == 'smoke'
+      shell: bash
+      env:
+        MAJOR: ${{ inputs.major }}
+      run: npm run test:release -- node "$MAJOR"

@@ -6,7 +6,7 @@ const path = require('node:path')
 const { execFileSync } = require('node:child_process')
 const { cache, requiredInputs } = require('./inputs')
 const { fetchVerified } = require('./fetch')
-const { targetFor } = require('../lib/targets')
+const { targetFor, headersVersionFor } = require('../lib/targets')
 const pins = require('./electron-runtimes.json')
 
 function runtimeInput(version, host = process.platform + '-' + process.arch) {
@@ -25,7 +25,7 @@ function runtimeInput(version, host = process.platform + '-' + process.arch) {
 function versionsFor(major) {
   const target = targetFor('electron', major)
   const versions = Object.keys(pins).filter((v) => v.startsWith(major + '.'))
-  if (!versions.includes(target.headersVersion) || versions.length < 2)
+  if (!versions.includes(target.minimumVersion) || versions.length < 2)
     throw new Error('Incomplete Electron test matrix for ' + major)
   return versions
 }
@@ -61,7 +61,7 @@ async function build(major) {
   const target = targetFor('electron', major)
   for (const input of Object.values(requiredInputs(target)))
     fetchVerified(input)
-  await withElectron(target.headersVersion, (executable, env) => {
+  await withElectron(headersVersionFor(target), (executable, env) => {
     execFileSync(
       process.execPath,
       ['scripts/compile.js', 'electron', major, executable],

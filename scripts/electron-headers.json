@@ -19,6 +19,10 @@
     "headers": "8152b550f8e1585defab0e0f81070d4d00576da98c27513421c9645e2c5074aa",
     "nodeLib": "f2ba9d9c6211b723c9ccce54144e6cd5eaec00cacfe4cfb4df40247a4fedace1"
   },
+  "42.3.0": {
+    "headers": "821009f9c1830050d894aef9e61906cb0a537b2000b2d9bbed9985fff1d5e0d0",
+    "nodeLib": "f2ba9d9c6211b723c9ccce54144e6cd5eaec00cacfe4cfb4df40247a4fedace1"
+  },
   "43.0.0": {
     "headers": "922bb811a5b1a18d92c855fea28af33087a0b8ef0ba78a115e6d560f6505a662",
     "nodeLib": "f879ecea75fbeff2ee22f091915906002ef3f3cceff44c4dd83d982adeaff7dc"

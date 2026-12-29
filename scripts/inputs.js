@@ -5,6 +5,7 @@ const crypto = require('node:crypto')
 const path = require('node:path')
 const childProcess = require('node:child_process')
 const { root, sha256, wrapperVersion } = require('../lib/artifact')
+const { headersVersionFor } = require('../lib/targets')
 const pins = require('./electron-headers.json')
 const cache = path.join(root, '.cache')
 const gmssl = {
@@ -23,7 +24,7 @@ function requiredInputs(
   if (platform === 'win32' && arch !== 'x64')
     throw new Error('Windows x64 required')
   if (target.runtime === 'node') return { gmssl }
-  const version = target.headersVersion
+  const version = headersVersionFor(target, platform)
   const checksums = pins[version]
   if (target.runtime !== 'electron' || !checksums)
     throw new Error('Missing Electron build inputs')

@@ -53,8 +53,9 @@ npm run test:unit
 [GitHub Actions](../.github/workflows/publish.yml) 根据[目标表](../lib/targets.js)分别编译每个 ABI，执行驱动回归测试，然后合并所有平台的构件并打包一次。安装测试核对同一个压缩包的 SHA-512，在独立目录中离线安装并读写数据库。
 
 - Node.js 在每个支持的大版本上运行回归测试，并使用该大版本的首个稳定版和当前补丁版测试最终压缩包。
-- Electron 使用各大版本的首个稳定版头文件构建，通过 `ELECTRON_RUN_AS_NODE=1` 运行原生驱动测试。在同一大版本的首版和[固定的后续补丁版](../scripts/electron-runtimes.json)上验证安装，同时验证 Node.js 与 Electron 交替读写同一数据库。38.x 额外覆盖 38.5.0。
-- macOS arm64 的 Electron 目标在每个阶段共用一个运行器，按大版本依次执行，日志按版本分组。任意一个版本失败都会阻止发布。
+- Electron 默认使用各大版本的首个稳定版头文件，通过 `ELECTRON_RUN_AS_NODE=1` 运行驱动测试。Windows 上的 Electron 42 使用 42.3.0 的官方头文件和链接库，以兼容 MSVC，ABI 仍为 146。
+- 在各大版本的首版和[固定的后续版本](../scripts/electron-runtimes.json)上验证安装，并测试 Node.js 与 Electron 交替读写同一数据库。38.x 额外覆盖 38.5.0，42.x 覆盖 42.0.0、42.3.0 和 42.11.18。
+- macOS arm64 的 11 个目标在构建和安装验证阶段各共用一个运行器。先依次切换 Node.js 版本，再用 Node.js 24 验证各个 Electron 大版本。任意一个目标失败都会阻止发布。
 - 添加新的大版本时，需确认官方 ABI、头文件、Windows 链接库及对应测试运行时的 SHA-256，并通过完整平台矩阵。不要将旧的二进制重命名后复用。
 
 ## 从源码编译单个目标

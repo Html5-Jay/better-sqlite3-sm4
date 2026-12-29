@@ -14,7 +14,12 @@ const {
   root,
   formatVersion,
 } = require('../lib/artifact')
-const { checkRuntime, targets, targetFor } = require('../lib/targets')
+const {
+  checkRuntime,
+  targets,
+  targetFor,
+  headersVersionFor,
+} = require('../lib/targets')
 const { checkBuilds, releaseHosts } = require('../scripts/check-builds')
 const { checkFiles } = require('../scripts/test-package')
 const {
@@ -133,16 +138,19 @@ test('each build and install matrix covers all 33 slots exactly once', () => {
   }
   const artifacts = new Set()
   const slots = []
-  for (const { os, label, runtime, majors, node } of matrix) {
+  for (const { os, label, nodes, electrons } of matrix) {
     const artifact = os + '-' + label
     assert.ok(!artifacts.has(artifact))
     artifacts.add(artifact)
-    assert.ok(expected.node[node])
-    assert.ok(majors.length)
-    if (runtime === 'node') assert.deepEqual(majors, [node])
-    for (const major of majors) {
-      const { dir } = targetFor(runtime, major)
-      slots.push(hosts[os] + '/' + dir)
+    if (os !== 'macos-15') assert.equal(nodes.length + electrons.length, 1)
+    for (const [runtime, majors] of [
+      ['node', nodes],
+      ['electron', electrons],
+    ]) {
+      for (const major of majors) {
+        const { dir } = targetFor(runtime, major)
+        slots.push(hosts[os] + '/' + dir)
+      }
     }
   }
   assert.deepEqual(
@@ -152,31 +160,54 @@ test('each build and install matrix covers all 33 slots exactly once', () => {
       .sort(),
   )
   const mac = matrix.filter((job) => job.os === 'macos-15')
-  assert.equal(mac.length, 4)
-  assert.deepEqual(
-    mac.find((job) => job.runtime === 'electron').majors,
-    Object.keys(expected.electron),
+  assert.equal(mac.length, 1)
+  assert.deepEqual(mac[0].nodes, Object.keys(expected.node))
+  assert.deepEqual(mac[0].electrons, Object.keys(expected.electron))
+})
+
+test('Windows Electron 42 uses the MSVC fix without raising the minimum runtime', () => {
+  const target = targetFor('electron', '42')
+  assert.equal(
+    checkRuntime('electron', { electron: '42.0.0', modules: '146' }),
+    target,
   )
+  assert.ok(versionsFor('42').includes('42.0.0'))
+  assert.ok(versionsFor('42').includes('42.3.0'))
+  const windows = requiredInputs(target, 'win32', 'x64')
+  assert.equal(windows.headers.file, 'node-v42.3.0-headers.tar.gz')
+  assert.equal(windows.nodeLib.file, 'electron-v42.3.0-win-x64.lib')
+  assert.equal(buildInfo(target, 'win32', 'x64').headersVersion, '42.3.0')
+  for (const [platform, arch] of [
+    ['linux', 'x64'],
+    ['darwin', 'arm64'],
+  ]) {
+    const inputs = requiredInputs(target, platform, arch)
+    assert.equal(inputs.headers.file, 'node-v42.0.0-headers.tar.gz')
+    assert.equal(buildInfo(target, platform, arch).headersVersion, '42.0.0')
+  }
 })
 
 test('versioned inputs are pinned and distinguish every Electron cache entry', () => {
   const filenames = new Set()
+  const headerVersions = new Set()
   const versions = []
   for (const target of targets) {
     const inputs = requiredInputs(target, 'win32', 'x64')
     if (target.runtime === 'node') {
       assert.deepEqual(Object.keys(inputs), ['gmssl'])
+      assert.ok(!('headersVersion' in buildInfo(target)))
       continue
     }
+    const windowsVersion = headersVersionFor(target, 'win32')
     assert.equal(
       inputs.nodeLib.url,
       'https://artifacts.electronjs.org/headers/dist/v' +
-        target.headersVersion +
+        windowsVersion +
         '/x64/node.lib',
     )
     assert.equal(
       inputs.headers.file,
-      'node-v' + target.headersVersion + '-headers.tar.gz',
+      'node-v' + windowsVersion + '-headers.tar.gz',
     )
     assert.ok(!requiredInputs(target, 'darwin', 'arm64').nodeLib)
     assert.ok(!requiredInputs(target, 'linux', 'x64').nodeLib)
@@ -187,7 +218,18 @@ test('versioned inputs are pinned and distinguish every Electron cache entry', (
       filenames.add(input.file)
     }
     const probes = versionsFor(target.major)
-    assert.ok(probes.includes(target.headersVersion))
+    assert.ok(probes.includes(target.major + '.0.0'))
+    for (const host of releaseHosts) {
+      const [platform, arch] = host.split('-')
+      const version = headersVersionFor(target, platform)
+      assert.ok(probes.includes(version))
+      assert.equal(buildInfo(target, platform, arch).headersVersion, version)
+      assert.equal(
+        requiredInputs(target, platform, arch).headers.file,
+        'node-v' + version + '-headers.tar.gz',
+      )
+      headerVersions.add(version)
+    }
     for (const version of probes) {
       assert.equal(
         checkRuntime('electron', { electron: version, modules: target.abi }),
@@ -208,10 +250,7 @@ test('versioned inputs are pinned and distinguish every Electron cache entry', (
   )
   assert.deepEqual(
     Object.keys(require('../scripts/electron-headers.json')).sort(),
-    targets
-      .filter((t) => t.runtime === 'electron')
-      .map((t) => t.headersVersion)
-      .sort(),
+    [...headerVersions].sort(),
   )
   assert.throws(() => runtimeInput('38.999.0', 'linux-x64'), /Unpinned/)
 })
