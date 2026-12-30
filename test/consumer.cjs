@@ -45,6 +45,9 @@ try {
     { code: 'SQLITE_NOTADB' },
   )
   db = openDatabase(file, { ...credentials, readonly: true })
+  // Collect the closed connection and discarded statements while the new
+  // connection is live. Old Node runtimes can abort inside ObjectWrap cleanup.
+  if (!process.versions.electron) global.gc()
   assert.equal(db.formatVersion, formatVersion)
   assert.equal(
     db.prepare('SELECT text FROM notes').pluck().get(),

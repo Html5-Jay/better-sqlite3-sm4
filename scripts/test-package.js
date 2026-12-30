@@ -75,7 +75,7 @@ function testInstall(archive, release, electron) {
     checkBuilds(release, path.join(folder, 'build'))
     const cli = path.join(temp, 'consumer.cjs')
     fs.copyFileSync(path.join(root, 'test/consumer.cjs'), cli)
-    execFileSync(process.execPath, [cli], {
+    execFileSync(process.execPath, ['--expose-gc', cli], {
       cwd: temp,
       stdio: 'inherit',
       env: { ...process.env, NODE_PATH: '' },

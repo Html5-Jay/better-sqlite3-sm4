@@ -73,22 +73,23 @@ function compile() {
   )
   patchWrapper(wrapper)
 
-  const args = [gyp, 'rebuild', '--release', '--arch=' + process.arch]
-  if (kind === 'electron') {
-    extract(inputs.headers, work)
-    const headers = path.join(work, 'node_headers')
-    if (inputs.nodeLib) {
-      fs.mkdirSync(path.join(headers, 'Release'), { recursive: true })
-      fs.copyFileSync(inputs.nodeLib, path.join(headers, 'Release/node.lib'))
-    }
-    args.push('--nodedir=' + headers)
-  } else if (
-    process.platform !== 'win32' &&
-    fs.existsSync(path.join(nodePrefix, 'include/node/config.gypi'))
-  ) {
-    // Official Unix Node distributions include matching headers.
-    args.push('--nodedir=' + nodePrefix)
+  // The host runs node-gyp, but its inline V8/Node APIs can be newer than
+  // those available in the earliest runtime sharing the same module ABI.
+  extract(inputs.headers, work)
+  const headers = path.join(work, required.headers.directory)
+  if (!fs.existsSync(path.join(headers, 'include/node/config.gypi')))
+    throw new Error('Missing build configuration in ' + required.headers.file)
+  if (inputs.nodeLib) {
+    fs.mkdirSync(path.join(headers, 'Release'), { recursive: true })
+    fs.copyFileSync(inputs.nodeLib, path.join(headers, 'Release/node.lib'))
   }
+  const args = [
+    gyp,
+    'rebuild',
+    '--release',
+    '--arch=' + process.arch,
+    '--nodedir=' + headers,
+  ]
   execFileSync(process.execPath, args, { cwd: wrapper, stdio: 'inherit' })
   const output = path.join(work, 'output')
   fs.mkdirSync(output)

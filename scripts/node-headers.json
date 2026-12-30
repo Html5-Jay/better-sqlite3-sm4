@@ -1,0 +1,14 @@
+{
+  "22.0.0": {
+    "headers": "d33e48f25ba714a69c920c584710892f4a77dce90c9bba23a228c5c1136f7a53",
+    "nodeLib": "8ded03c4ad28e5a64be37cd4c4278094c96a512569a8fa68a20bccbcc960339f"
+  },
+  "24.0.0": {
+    "headers": "4605ee37eef345568f43de8c1843f3f7a243865654c1e942c50584de6bd59bb5",
+    "nodeLib": "34882ca2bb450431047f2dd3bae1c3b8c1cd2b4cffd5c1a0bf079948846d2b83"
+  },
+  "26.0.0": {
+    "headers": "cefe207f1f02075ed0e72dac1799188841b5d1e50eea83074feaea3d26960b11",
+    "nodeLib": "f870fc3af0b3d8c6e79b5d10f5872e472beefc6e4051b97eb825a801bc00eb52"
+  }
+}

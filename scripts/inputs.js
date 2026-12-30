@@ -6,7 +6,10 @@ const path = require('node:path')
 const childProcess = require('node:child_process')
 const { root, sha256, wrapperVersion } = require('../lib/artifact')
 const { headersVersionFor } = require('../lib/targets')
-const pins = require('./electron-headers.json')
+const pins = {
+  node: require('./node-headers.json'),
+  electron: require('./electron-headers.json'),
+}
 const cache = path.join(root, '.cache')
 const gmssl = {
   file: 'GmSSL-3.2.0.tar.gz',
@@ -23,21 +26,29 @@ function requiredInputs(
     throw new Error('Unsupported platform')
   if (platform === 'win32' && arch !== 'x64')
     throw new Error('Windows x64 required')
-  if (target.runtime === 'node') return { gmssl }
+  const { runtime } = target
   const version = headersVersionFor(target, platform)
-  const checksums = pins[version]
-  if (target.runtime !== 'electron' || !checksums)
-    throw new Error('Missing Electron build inputs')
-  const base = 'https://artifacts.electronjs.org/headers/dist/v' + version + '/'
+  const checksums = pins[runtime]?.[version]
+  if (!checksums)
+    throw new Error('Missing build inputs for ' + runtime + ' ' + version)
+  const node = runtime === 'node'
+  const base = node
+    ? 'https://nodejs.org/dist/v' + version + '/'
+    : 'https://artifacts.electronjs.org/headers/dist/v' + version + '/'
   const file = 'node-v' + version + '-headers.tar.gz'
   const inputs = {
     gmssl,
-    headers: { file, url: base + file, sha256: checksums.headers },
+    headers: {
+      file,
+      url: base + file,
+      sha256: checksums.headers,
+      directory: node ? 'node-v' + version : 'node_headers',
+    },
   }
   if (platform === 'win32') {
     inputs.nodeLib = {
-      file: 'electron-v' + version + '-win-x64.lib',
-      url: base + 'x64/node.lib',
+      file: runtime + '-v' + version + '-win-x64.lib',
+      url: base + (node ? 'win-x64/node.lib' : 'x64/node.lib'),
       sha256: checksums.nodeLib,
     }
   }

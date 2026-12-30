@@ -187,17 +187,44 @@ test('Windows Electron 42 uses the MSVC fix without raising the minimum runtime'
   }
 })
 
+test('Node builds use the minimum headers and import library even on newer hosts', () => {
+  const pins = require('../scripts/node-headers.json')
+  const versions = Object.keys(expected.node).map((major) => major + '.0.0')
+  assert.deepEqual(Object.keys(pins).sort(), versions)
+  assert.ok(pkg.files.includes('scripts/node-headers.json'))
+  for (const [major, modules] of Object.entries(expected.node)) {
+    const version = major + '.0.0'
+    const target = checkRuntime('node', { node: major + '.1.0', modules })
+    assert.equal(checkRuntime('node', { node: version, modules }), target)
+    const base = 'https://nodejs.org/dist/v' + version + '/'
+    const file = 'node-v' + version + '-headers.tar.gz'
+    for (const host of releaseHosts) {
+      const [platform, arch] = host.split('-')
+      const { headers, nodeLib } = requiredInputs(target, platform, arch)
+      assert.equal(buildInfo(target, platform, arch).headersVersion, version)
+      assert.equal(headers.directory, 'node-v' + version)
+      assert.equal(headers.url, base + file)
+      assert.equal(headers.file, file)
+      assert.equal(headers.sha256, pins[version].headers)
+      assert.match(headers.sha256, /^[a-f0-9]{64}$/)
+      if (platform === 'win32') {
+        assert.equal(nodeLib.file, 'node-v' + version + '-win-x64.lib')
+        assert.equal(nodeLib.url, base + 'win-x64/node.lib')
+        assert.equal(nodeLib.sha256, pins[version].nodeLib)
+        assert.match(nodeLib.sha256, /^[a-f0-9]{64}$/)
+      } else assert.equal(nodeLib, undefined)
+    }
+  }
+})
+
 test('versioned inputs are pinned and distinguish every Electron cache entry', () => {
   const filenames = new Set()
   const headerVersions = new Set()
   const versions = []
   for (const target of targets) {
+    if (target.runtime !== 'electron') continue
     const inputs = requiredInputs(target, 'win32', 'x64')
-    if (target.runtime === 'node') {
-      assert.deepEqual(Object.keys(inputs), ['gmssl'])
-      assert.ok(!('headersVersion' in buildInfo(target)))
-      continue
-    }
+    assert.equal(inputs.headers.directory, 'node_headers')
     const windowsVersion = headersVersionFor(target, 'win32')
     assert.equal(
       inputs.nodeLib.url,

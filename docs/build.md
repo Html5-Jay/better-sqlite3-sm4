@@ -52,7 +52,7 @@ npm run test:unit
 
 [GitHub Actions](../.github/workflows/publish.yml) 根据[目标表](../lib/targets.js)分别编译每个 ABI，执行驱动回归测试，然后合并所有平台的构件并打包一次。安装测试核对同一个压缩包的 SHA-512，在独立目录中离线安装并读写数据库。
 
-- Node.js 在每个支持的大版本上运行回归测试，并使用该大版本的首个稳定版和当前补丁版测试最终压缩包。
+- Node.js 使用各大版本首个稳定版的头文件构建。即使 ABI 相同，头文件中的内联代码也可能依赖新版运行时的行为。例如，Node.js 24.24.0 的 [`ObjectWrap` 析构函数](https://github.com/nodejs/node/blob/v24.24.0/src/node_object_wrap.h)会在回收对象时移除清理钩子，这个调用在 [24.0.0](https://github.com/nodejs/node/blob/v24.0.0/src/api/hooks.cc#L138-L144) 上可能导致进程崩溃。安装测试分别在首个稳定版和当前补丁版上加载同一份驱动，主动触发垃圾回收后再读取数据库。
 - Electron 默认使用各大版本的首个稳定版头文件，通过 `ELECTRON_RUN_AS_NODE=1` 运行驱动测试。Windows 上的 Electron 42 使用 42.3.0 的官方头文件和链接库，以兼容 MSVC，ABI 仍为 146。
 - 在各大版本的首版和[固定的后续版本](../scripts/electron-runtimes.json)上验证安装，并测试 Node.js 与 Electron 交替读写同一数据库。38.x 额外覆盖 38.5.0，42.x 覆盖 42.0.0、42.3.0 和 42.11.18。
 - macOS arm64 的 11 个目标在构建和安装验证阶段各共用一个运行器。先依次切换 Node.js 版本，再用 Node.js 24 验证各个 Electron 大版本。任意一个目标失败都会阻止发布。
@@ -74,7 +74,7 @@ npm run example
 npm run test:package
 ```
 
-编译脚本优先使用本机 Node.js 的头文件。Windows 或缺少头文件的环境可能需要 node-gyp 下载对应开发文件。编译结果写入 `build/<平台>-<架构>/node-abi-<ABI>/`。
+`npm run fetch` 根据当前 Node.js 的大版本下载并校验 22.0.0、24.0.0 或 26.0.0 的头文件。Windows x64 还会下载同版本的 `node.lib`。构建时通过 `--nodedir` 指定已校验的文件，无需将本机 Node.js 降级。编译结果写入 `build/<平台>-<架构>/node-abi-<ABI>/`。
 
 ### Electron
 
@@ -98,10 +98,11 @@ Windows 使用 `electron.exe` 的路径，macOS 使用 `Electron.app/Contents/Ma
 | better-sqlite3-multiple-ciphers | 12.11.1，锁文件固定版本，校验完整的 `src` 和 `deps` |
 | SQLite3 Multiple Ciphers / SQLite | 2.3.5 / 3.53.2，由上游依赖提供 |
 | GmSSL | [3.2.0 源码归档](https://codeload.github.com/guanzhi/GmSSL/tar.gz/refs/tags/v3.2.0) |
+| Node.js 头文件及 Windows x64 链接库 | [按版本锁定 SHA-256](../scripts/node-headers.json)，来自 [Node.js 官方分发站](https://nodejs.org/dist/) |
 | Electron 头文件及 Windows x64 链接库 | [按版本锁定 SHA-256](../scripts/electron-headers.json)，来自 Electron 官方分发站 |
 | Electron 测试运行时 | [官方发布页](https://github.com/electron/electron/releases)，仅 CI 测试使用 |
 
-[下载脚本](../scripts/fetch.js)会验证缓存和新文件。Windows 链接库按版本单独存为 `electron-v<版本>-win-x64.lib`，避免不同 ABI 的文件相互覆盖。源码构建只修改临时副本。
+[下载脚本](../scripts/fetch.js)会验证缓存和新文件。Windows 链接库按运行时和版本单独缓存，避免不同 ABI 的文件相互覆盖。源码构建只修改临时副本。
 
 ## 常见错误
 
