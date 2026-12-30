@@ -27,14 +27,14 @@
     "fetch": "node scripts/fetch.js",
     "compile:node": "node scripts/compile.js node",
     "compile:electron": "node scripts/compile.js electron",
-    "test": "node --test test/driver.test.js test/distribution.test.js",
+    "test": "node --test test/driver.test.js test/distribution.test.js test/release.test.js",
     "example": "node examples/roundtrip.js",
     "test:package": "node scripts/test-package.js",
     "prepack": "node scripts/check-builds.js",
     "prepublishOnly": "node scripts/check-builds.js --release",
     "check:release": "node scripts/check-builds.js --release",
     "test:release": "node scripts/smoke-release.js",
-    "test:unit": "node --test test/distribution.test.js"
+    "test:unit": "node --test test/distribution.test.js test/release.test.js"
   },
   "devDependencies": {
     "better-sqlite3-multiple-ciphers": "12.11.1",
