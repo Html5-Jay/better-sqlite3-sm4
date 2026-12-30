@@ -78,12 +78,29 @@ async function published(integrity) {
   return true
 }
 
-async function publishNpm(integrity) {
+// The registry may take several minutes to list a successful upload. Both
+// jobs must see the original digest, even when they hit different replicas.
+async function waitForPublication(integrity, sleep = delay) {
+  const interval = 15_000
+  const maxWait = 6 * 60_000
+  for (let waited = 0; waited <= maxWait; waited += interval) {
+    if (waited > 0) await sleep(interval)
+    if (await published(integrity)) return
+    if (waited < maxWait && waited % 60_000 === 0) {
+      console.log('Waiting for npm to list ' + name + '@' + version)
+    }
+  }
+  throw new Error(
+    'npm has not confirmed the archive. Check the registry, then re-run failed jobs with the original archive.',
+  )
+}
+
+async function publishNpm(integrity, run = execFileSync, sleep = delay) {
   if (await published(integrity)) {
     console.log('Identical npm archive already published')
     return
   }
-  execFileSync(
+  run(
     'npm',
     [
       'publish',
@@ -96,11 +113,7 @@ async function publishNpm(integrity) {
     ],
     { stdio: 'inherit' },
   )
-  for (let i = 0; i < 12; ++i) {
-    if (await published(integrity)) return
-    await delay(5000)
-  }
-  throw new Error('npm has not confirmed the published archive yet')
+  await waitForPublication(integrity, sleep)
 }
 
 function releaseNotes() {
@@ -191,7 +204,7 @@ async function main(command) {
   )
   if (command === 'npm') return publishNpm(integrity)
   assert.equal(command, 'github')
-  assert.ok(await published(integrity), 'Archive not found on npm')
+  await waitForPublication(integrity)
   githubRelease()
 }
 
@@ -201,4 +214,4 @@ if (require.main === module) {
     process.exitCode = 1
   })
 }
-module.exports = { shouldPublish, integrityOf, published }
+module.exports = { shouldPublish, integrityOf, published, publishNpm }

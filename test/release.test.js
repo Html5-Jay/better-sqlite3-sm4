@@ -8,6 +8,7 @@ const {
   shouldPublish,
   integrityOf,
   published,
+  publishNpm,
 } = require('../scripts/ci-release')
 
 const push = {
@@ -113,4 +114,46 @@ test('retry only accepts identical npm bytes and fails on registry errors', asyn
   for (status of [403, 404, 503]) {
     await assert.rejects(published('sha512-fixture'), /registry HTTP/)
   }
+})
+
+test('a slow npm listing and a later retry upload the archive only once', async (t) => {
+  const integrity = 'sha512-fixture'
+  const versions = {}
+  t.mock.method(global, 'fetch', async () => Response.json({ name, versions }))
+  const upload = t.mock.fn()
+  let elapsed = 0
+  await publishNpm(integrity, upload, (ms) => {
+    elapsed += ms
+    if (elapsed >= 180_000) versions[version] = { dist: { integrity } }
+  })
+  assert.equal(elapsed, 180_000)
+  assert.equal(upload.mock.callCount(), 1)
+  await publishNpm(integrity, assert.fail, assert.fail)
+})
+
+test('a missing npm version times out without another upload', async (t) => {
+  t.mock.method(global, 'fetch', async () => Response.json({ name, versions: {} }))
+  const upload = t.mock.fn()
+  let elapsed = 0
+  await assert.rejects(
+    publishNpm('sha512-fixture', upload, (ms) => {
+      elapsed += ms
+      assert.ok(elapsed <= 360_000)
+    }),
+    /re-run failed jobs/,
+  )
+  assert.equal(elapsed, 360_000)
+  assert.equal(upload.mock.callCount(), 1)
+})
+
+test('a conflicting npm digest during propagation fails immediately', async (t) => {
+  const versions = {}
+  t.mock.method(global, 'fetch', async () => Response.json({ name, versions }))
+  const upload = () => {
+    versions[version] = { dist: { integrity: 'sha512-other' } }
+  }
+  await assert.rejects(
+    publishNpm('sha512-fixture', upload, assert.fail),
+    /Different archive/,
+  )
 })
